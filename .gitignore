@@ -1,0 +1,17 @@
+# Data & cache
+cache/
+data/
+dataset/
+TAGDataset/
+.lightning_studio/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+
+# OS / editor
+.DS_Store
+.vscode/
