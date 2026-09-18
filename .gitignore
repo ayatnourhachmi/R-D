@@ -35,5 +35,11 @@ cora_orig.zip
 hf_cache/
 .cache/
 
+# LaTeX build junk
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+
 # OS
 .DS_Store

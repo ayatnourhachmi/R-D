@@ -46,7 +46,13 @@ The first run downloads `all-MiniLM-L6-v2` (~90 MB) via Hugging Face. No OpenRou
 python main.py --ablations
 ```
 
-This writes:
+On the bundled Cora titles/abstracts (seed 42, CPU, mock LLM) this currently reports:
+
+- **Stage 1 (BP only):** Acc **0.6573**, macro-F1 **0.5989**, 0 LLM calls
+- **Stage 2 (mock, 10 calls):** same Acc/F1 — budgeted refinement does not beat BP here
+- **Oracle diagnostic (uses labels, not a method):** Acc 0.6606–0.6629
+
+Those numbers are in `results/ablation_table.csv`. Do not compare them to the withdrawn ~0.56 table, which had leaked class names in the node text.
 
 | path | contents |
 |------|----------|

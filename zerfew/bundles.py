@@ -92,6 +92,12 @@ def sample_bundles_random(
     return bundles[:num_bundles]
 
 
+def starved_class_ids(pred: np.ndarray, num_classes: int, frac: float = 0.5) -> List[int]:
+    counts = np.bincount(pred, minlength=num_classes)
+    expected = max(len(pred) / float(num_classes), 1.0)
+    return [int(c) for c in range(num_classes) if counts[c] < frac * expected]
+
+
 def sample_bundles_entropy_targeted(
     edge_index: torch.Tensor,
     scores: torch.Tensor,
@@ -100,14 +106,43 @@ def sample_bundles_entropy_targeted(
     min_hops: int = 2,
     node_emb: Optional[torch.Tensor] = None,
     seed: int = 42,
+    unary: Optional[torch.Tensor] = None,
+    pred: Optional[np.ndarray] = None,
+    collapse_recovery: bool = True,
 ) -> List[List[int]]:
-    """Pick seeds by entropy×(1−max belief) with cluster + hop diversity."""
+    """Pick seeds by entropy×(1−max belief) with cluster + hop diversity.
+
+    If Stage 1 has starved classes (near-zero predicted mass), also seed
+    nodes whose *unary* still prefers those classes. Entropy targeting
+    alone misses confidently wrong collapsed regions.
+    """
     num_nodes = int(scores.numel())
     adj = adjacency_list(edge_index, num_nodes)
     score_np = scores.detach().cpu().numpy().astype(np.float64)
     order = np.argsort(-score_np)
 
     seeds: List[int] = []
+    if (
+        collapse_recovery
+        and unary is not None
+        and pred is not None
+        and num_bundles >= 2
+    ):
+        num_classes = int(unary.size(1))
+        starved = starved_class_ids(np.asarray(pred), num_classes)
+        unary_np = unary.detach().cpu().numpy()
+        n_recover = min(len(starved), max(1, num_bundles // 3))
+        for cls in starved[:n_recover]:
+            # prefer nodes BP did not already assign to cls
+            bonus = (np.asarray(pred) != cls).astype(np.float64)
+            rank = unary_np[:, cls] + 0.15 * bonus
+            for cand in np.argsort(-rank):
+                cand = int(cand)
+                if _seed_too_close(adj, seeds, cand, min_hops):
+                    continue
+                seeds.append(cand)
+                break
+
     if node_emb is not None and num_bundles > 1:
         n_clusters = int(min(max(num_bundles, 2), 8, num_nodes))
         labels = _cluster_labels(node_emb, n_clusters, seed)

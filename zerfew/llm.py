@@ -373,6 +373,38 @@ def query_bundle_distribution(
     return result
 
 
+class DiagnosticOracleLLM(BundleLLM):
+    """Majority-label bundle oracle. Uses y — diagnostic ceiling only, not a method."""
+
+    def __init__(self, y: torch.Tensor | np.ndarray, num_classes: int):
+        if hasattr(y, "detach"):
+            y = y.detach().cpu().numpy()
+        self.y = np.asarray(y)
+        self.num_classes = int(num_classes)
+        self._last_nodes: List[int] = []
+
+    @property
+    def tag(self) -> str:
+        return "diagnostic/oracle"
+
+    def bind_bundle_nodes(self, nodes: Sequence[int]) -> None:
+        self._last_nodes = [int(n) for n in nodes]
+
+    def complete(self, prompt: str, sample_index: int = 0) -> str:
+        import json
+        from collections import Counter
+
+        nodes = self._last_nodes or [0]
+        votes = [int(self.y[n]) for n in nodes if 0 <= n < len(self.y)]
+        if not votes:
+            votes = [0]
+        maj, _ = Counter(votes).most_common(1)[0]
+        peak = 0.80
+        probs = np.full(self.num_classes, (1.0 - peak) / max(self.num_classes - 1, 1))
+        probs[maj] = peak
+        return json.dumps({"label_id": int(maj), "probs": [float(x) for x in probs]})
+
+
 def build_llm(
     class_names: Sequence[str],
     mock_mode: str = "noisy",

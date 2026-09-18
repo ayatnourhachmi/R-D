@@ -110,6 +110,7 @@ def run_stage1(
             "H_norm": f"{diag.h_norm:.4f}",
             "collapse": f"{diag.collapse_ratio:.4f}",
             "pred_dist": diag.pred_counts,
+            "per_class_f1": [round(x, 3) for x in metrics.get("per_class_f1", [])],
             "stage2_would_trigger": diag.trigger_stage2,
         },
     )
@@ -140,6 +141,7 @@ def run_stage2(
     seed: int = 42,
     llm: Optional[BundleLLM] = None,
     min_hops: int = 2,
+    collapse_recovery: bool = True,
 ) -> StageResult:
     if bundle_strategy not in {"random", "entropy"}:
         raise ValueError(f"unknown bundle strategy: {bundle_strategy}")
@@ -167,6 +169,10 @@ def run_stage2(
         pass
 
     scores = uncertainty_score(beliefs_stage1)
+    pred_s1 = beliefs_stage1.argmax(dim=-1).detach().cpu().numpy()
+    conflict = (unary.argmax(dim=-1) != beliefs_stage1.argmax(dim=-1)) & (
+        unary.max(dim=-1).values > 0.30
+    )
     if bundle_strategy == "random":
         bundles = sample_bundles_random(
             graph.edge_index,
@@ -175,6 +181,7 @@ def run_stage2(
             bundle_size=bundle_size,
             seed=seed,
         )
+        extra_mask = None
     else:
         bundles = sample_bundles_entropy_targeted(
             graph.edge_index,
@@ -184,7 +191,11 @@ def run_stage2(
             min_hops=min_hops,
             node_emb=node_emb,
             seed=seed,
+            unary=unary,
+            pred=pred_s1,
+            collapse_recovery=collapse_recovery,
         )
+        extra_mask = conflict if collapse_recovery else None
     print(
         f"[INFO] Stage 2 bundles={len(bundles)} strategy={bundle_strategy} "
         f"llm={llm.tag} samples={n_samples} λ={bundle_strength} "
@@ -203,6 +214,7 @@ def run_stage2(
         n_samples=n_samples,
         entropy_gate=entropy_gate,
         high_entropy_only=high_entropy_only,
+        extra_inject_mask=extra_mask,
     )
     if not llm.is_live:
         # Count mock bundle queries as the comparable "call" budget used in tables.
@@ -270,6 +282,7 @@ def run_zerfew(
     seed: int = 42,
     encoder=None,
     force_stage2: bool = True,
+    collapse_recovery: bool = True,
 ) -> Dict[str, StageResult]:
     device = device or graph.edge_index.device
     print(f"[INFO] encoding {graph.num_nodes} nodes with {st_model}")
@@ -313,6 +326,7 @@ def run_zerfew(
             max_llm_calls=max_llm_calls,
             cache_path=cache_path,
             seed=seed,
+            collapse_recovery=collapse_recovery,
         )
         out["stage2"] = s2
         delta = s2.metrics["acc"] - s1.metrics["acc"]

@@ -18,9 +18,11 @@ def evaluate(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int | None = N
     y_true = np.asarray(y_true)
     y_pred = np.asarray(y_pred)
     if _SKLEARN:
+        per = f1_score(y_true, y_pred, average=None, zero_division=0)
         return {
             "acc": float(accuracy_score(y_true, y_pred)),
             "macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
+            "per_class_f1": [float(x) for x in per],
         }
     acc = float((y_true == y_pred).mean()) if len(y_true) else 0.0
     c = int(num_classes or max(int(y_true.max(initial=0)), int(y_pred.max(initial=0))) + 1)
@@ -32,7 +34,7 @@ def evaluate(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int | None = N
         prec = tp / (tp + fp + 1e-12)
         rec = tp / (tp + fn + 1e-12)
         f1s.append(2 * prec * rec / (prec + rec + 1e-12))
-    return {"acc": acc, "macro_f1": float(np.mean(f1s) if f1s else 0.0)}
+    return {"acc": acc, "macro_f1": float(np.mean(f1s) if f1s else 0.0), "per_class_f1": [float(x) for x in f1s]}
 
 
 def print_stage_metrics(title: str, metrics: Dict[str, float], extra: dict | None = None) -> None:

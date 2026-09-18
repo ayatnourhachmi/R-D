@@ -51,6 +51,7 @@ def apply_bundle_constraints(
     entropy_gate: float = 0.40,
     min_confidence: float = 0.05,
     high_entropy_only: bool = True,
+    extra_inject_mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, InjectionStats]:
     """Mix LLM bundle distributions into unary potentials.
 
@@ -63,6 +64,9 @@ def apply_bundle_constraints(
     unary_new = unary.clone()
     stats = InjectionStats()
     h_norm = normalized_entropy(beliefs_for_gate)
+    eligible = h_norm >= entropy_gate
+    if extra_inject_mask is not None:
+        eligible = eligible | extra_inject_mask.to(dtype=torch.bool, device=unary.device)
     confidences: List[float] = []
 
     for bundle in bundles:
@@ -99,7 +103,7 @@ def apply_bundle_constraints(
         for n in bundle:
             n = int(n)
             stats.nodes_considered += 1
-            if high_entropy_only and float(h_norm[n].item()) < entropy_gate:
+            if high_entropy_only and not bool(eligible[n].item()):
                 stats.nodes_skipped_low_entropy += 1
                 continue
             unary_new[n] = (1.0 - lam) * unary_new[n] + lam * probs

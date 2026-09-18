@@ -10,7 +10,7 @@ from typing import List, Optional
 import torch
 
 from .data import TAGGraph
-from .llm import MockBundleLLM, build_llm
+from .llm import DiagnosticOracleLLM, MockBundleLLM, build_llm
 from .pipeline import encode_tag, run_stage1, run_stage2
 
 
@@ -62,7 +62,7 @@ def run_ablations(
             s1.metrics["acc"],
             s1.metrics["macro_f1"],
             0,
-            notes=f"h={h:.3f}; training-free",
+            notes=f"h={h:.3f}; training-free; per-class F1={s1.metrics.get('per_class_f1')}",
         )
     ]
 
@@ -76,19 +76,26 @@ def run_ablations(
     )
     backend_note = live.tag
 
-    def stage2(strategy: str, lam: float, mock_mode: str, high_entropy_only: bool, tag: str):
-        llm = MockBundleLLM(
-            class_names=graph.class_names,
-            mode=mock_mode,
-            node_emb=node_emb,
-            class_emb=class_emb,
-            node_texts=graph.node_texts,
-            seed=seed,
-        ) if not live.is_live else live
-        # Keep ablations offline-reproducible: always use the requested mock
-        # unless a live key is set *and* mock_mode is ignored. If live, still
-        # run one live entropy-targeted default and skip extra mock_semantic
-        # to stay in budget — handled by caller.
+    def stage2(
+        strategy: str,
+        lam: float,
+        mock_mode: str,
+        high_entropy_only: bool,
+        tag: str,
+        collapse_recovery: bool = True,
+        llm_override=None,
+    ):
+        if llm_override is not None:
+            llm = llm_override
+        else:
+            llm = MockBundleLLM(
+                class_names=graph.class_names,
+                mode=mock_mode,
+                node_emb=node_emb,
+                class_emb=class_emb,
+                node_texts=graph.node_texts,
+                seed=seed,
+            ) if not live.is_live else live
         result = run_stage2(
             graph,
             unary=unary,
@@ -104,8 +111,9 @@ def run_ablations(
             mock_mode=mock_mode,
             cache_path=os.path.join(cache_dir, f"{tag}.jsonl"),
             seed=seed,
-            llm=llm if not live.is_live else None,
+            llm=llm if (llm_override is not None or not live.is_live) else None,
             high_entropy_only=high_entropy_only,
+            collapse_recovery=collapse_recovery,
         )
         return result
 
@@ -211,6 +219,63 @@ def run_ablations(
             )
         )
 
+        r_no_rec = stage2(
+            "entropy",
+            default_lam,
+            "noisy",
+            True,
+            "entropy_no_recovery",
+            collapse_recovery=False,
+        )
+        rows.append(
+            _row(
+                "BP + entropy-targeted (no collapse recovery)",
+                default_lam,
+                r_no_rec.metrics["acc"],
+                r_no_rec.metrics["macro_f1"],
+                r_no_rec.llm_calls,
+                notes="entropy×(1-max) + diversity only; mock/noisy",
+            )
+        )
+
+        oracle = DiagnosticOracleLLM(graph.y, graph.num_classes)
+        r_or_ent = stage2(
+            "entropy",
+            0.40,
+            "noisy",
+            True,
+            "oracle_entropy",
+            llm_override=oracle,
+        )
+        rows.append(
+            _row(
+                "BP + entropy-targeted (oracle diagnostic)",
+                0.40,
+                r_or_ent.metrics["acc"],
+                r_or_ent.metrics["macro_f1"],
+                r_or_ent.llm_calls,
+                notes="USES LABELS; ceiling only; not a method result",
+            )
+        )
+        r_or_rand = stage2(
+            "random",
+            0.40,
+            "noisy",
+            True,
+            "oracle_random",
+            llm_override=oracle,
+        )
+        rows.append(
+            _row(
+                "BP + random bundles (oracle diagnostic)",
+                0.40,
+                r_or_rand.metrics["acc"],
+                r_or_rand.metrics["macro_f1"],
+                r_or_rand.llm_calls,
+                notes="USES LABELS; ceiling only; not a method result",
+            )
+        )
+
     csv_path = os.path.join(results_dir, "ablation_table.csv")
     with open(csv_path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(
@@ -227,6 +292,9 @@ def run_ablations(
                 "n_classes": graph.num_classes,
                 "stage1_h_norm": s1.diagnostics.h_norm,
                 "stage1_collapse": s1.diagnostics.collapse_ratio,
+                "stage1_pred_counts": s1.diagnostics.pred_counts,
+                "stage1_per_class_f1": s1.metrics.get("per_class_f1"),
+                "class_names": graph.class_names,
                 "rows": rows,
             },
             handle,

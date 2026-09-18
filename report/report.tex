@@ -1,0 +1,248 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{setspace}
+\usepackage{array}
+\setstretch{1.08}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+
+\title{\textbf{ZerFew-GraphTransfer:} Adaptive Zero/Few-Shot\\
+Transfer of Large Language Models to Text-Attributed Graphs\\[0.4em]
+\large Revised technical report --- September 2026}
+\author{Imane Zolati \and Ayat Nour Hachmi\\
+International University of Rabat (UIR)\\
+School of Computer Science and Engineering (ESIN)\\
+Rabat, Morocco}
+\date{September 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Text-attributed graphs (TAGs) combine natural-language node content with relational structure. Node classification under extreme label scarcity remains difficult: large language models (LLMs) provide strong zero-shot text priors but ignore topology and are too expensive to query per node.
+
+We present \textbf{ZerFew-GraphTransfer}, a \emph{training-free} pipeline: (i)~sentence-embedding unary potentials with robust loopy belief propagation (Stage~1); (ii)~budgeted, topology-aware \emph{bundle} queries to an LLM (Stage~2, at most ten calls); (iii)~optional few-shot clamping if labels exist. Stage~2 is treated as \textbf{budgeted refinement under API constraints}, not as an unconstrained accuracy booster.
+
+This revision corrects two validity issues in the original demo: evaluation labels were written into node text (invalidating zero-shot numbers), and an API key had been hardcoded in a notebook. With McCallum Cora titles/abstracts held out of the label channel, Stage~1 reaches \textbf{accuracy $0.6573$ / macro-F1 $0.5989$} (0~LLM calls). Under a mock free-tier LLM, Stage~2 does \textbf{not} improve those scores. A label-using oracle diagnostic with the same 10-call budget gains only $\approx 0.3$--$0.6$ accuracy points, showing that coverage---not only LLM noise---caps Stage~2. We do not claim SOTA.
+\end{abstract}
+
+\noindent\textbf{Keywords:} text-attributed graphs, zero-shot learning, belief propagation, large language models, budgeted inference
+
+\section{Introduction}
+
+Citation networks, product graphs, and many knowledge graphs are TAGs: nodes carry text; edges encode relations. When labels are scarce or absent, Graph Neural Network (GNN) training is unattractive, and na\"ive per-node LLM prompting is prohibitive.
+
+\textbf{Research question.} How can we transfer semantic knowledge from LLMs onto a TAG while (i)~training no GNN and (ii)~respecting a hard cap on LLM calls (here, ten, matching free OpenRouter limits)?
+
+This report keeps the original three-stage design (Figure~\ref{fig:pipe}) but reframes Stage~2. The January~2026 draft treated bundle stabilization as a likely accuracy win. Empirically it was not, even before we discovered that the demo texts contained the evaluation class. We now state Stage~2 as \emph{optional, budgeted refinement}: spend a few bundle queries only if diagnostics justify it, inject them conservatively, and report failure honestly.
+
+\paragraph{Contributions (this revision).}
+\begin{itemize}
+\item A training-free Stage~1 that uses \emph{real} titles/abstracts (no class names spliced into features).
+\item Entropy-targeted, diversity-aware bundle seeds; $\lambda$ gated by LLM confidence; injection restricted to high-entropy or unary/BP-conflict nodes; rejection of malformed class distributions.
+\item Offline-reproducible ablations (deterministic mock LLM) plus a clearly marked oracle ceiling.
+\item Secret hygiene: API keys from \texttt{OPENROUTER\_API\_KEY} only.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.92\textwidth}{\centering\footnotesize
+TAG $G=(V,E,X_{\text{text}})$
+\;$\rightarrow$\;
+Stage 1: embedding unary + loopy BP
+\;$\rightarrow$\;
+diagnostics $H_{\mathrm{norm}}$, collapse
+\;$\rightarrow$\;
+Stage 2: $\le 10$ LLM bundles (optional)
+\;$\rightarrow$\;
+predictions}}
+\caption{Adaptive pipeline. Bundle queries are optional and budgeted. Stage~3 (few-shot clamp) is unimplemented in the reported runs.}
+\label{fig:pipe}
+\end{figure}
+
+\section{Related work}
+
+We position the method relative to four lines of work studied before implementation (Table~\ref{tab:rel}).
+
+\begin{table}[h]
+\centering
+\caption{Related TAG methods (qualitative). ``Ours'' remains training-free with a hard LLM budget.}
+\label{tab:rel}
+\begin{tabular}{lcccc}
+\toprule
+Method & Zero-shot & Few-shot & LLM cost & Training \\
+\midrule
+LLM-BP \cite{wang2024llmbp} & yes & yes & low & none \\
+DENSE \cite{zhang2024dense} & yes & -- & medium--high & none \\
+LLM4NG \cite{yu2024llm4ng} & -- & yes & high & GNN \\
+PKD \cite{li2024pkd} & -- & yes & very high & multi-stage \\
+\textbf{Ours} & yes & optional & $\le 10$ calls & none \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Stage~1 follows LLM-BP's idea that topology can be used without a GNN, via homophilic pairwise potentials. Stage~2 is closer to DENSE-style bundling, but under a much tighter call cap. We do not train a GNN (unlike LLM4NG) and do not run a distillation policy (unlike PKD).
+
+\section{Methods}
+
+Let $G=(V,E,X)$ be a TAG, $y_i\in\{1,\ldots,C\}$ unknown at inference. No GNN parameters are learned.
+
+\subsection{Data (label-free texts)}
+\label{sec:data}
+
+The original implementation built node strings of the form
+\texttt{``\{\ldots template\} [\{true\_class\}]''} and, in the notebook,
+\texttt{``Category hint: \{y\}''}. That is label leakage: the evaluation target is an input feature. The previously reported accuracy $\approx 0.5587$ is \textbf{not a valid zero-shot number} and is not used below.
+
+This revision loads the standard 2{,}708-node Cora citation graph with McCallum titles and abstracts (TAPE \texttt{cora\_orig} extractions) \cite{mccallum2000cora,he2024tape}. Labels are used \emph{only} to compute accuracy and macro-F1. A runtime assertion rejects the old injection patterns. Natural mentions of topic words inside a real abstract are allowed.
+
+\subsection{Stage 1: zero-shot belief propagation}
+
+Node text $x_i$ and class prompts $p_c=$ ``A scientific paper about $c$.'' are encoded with \texttt{all-MiniLM-L6-v2}. Unary potentials are temperature-scaled cosine similarities, then smoothed:
+\begin{equation}
+\phi_i(c)=\mathrm{softmax}_c\!\left(\frac{\cos(e_i,e_c)}{\tau}\right),\qquad
+\tilde\phi_i=(1-\alpha)\phi_i+\alpha\,\mathbf{1}/C.
+\end{equation}
+Pairwise potentials use a homophily prior $h$. We set $h$ from an \emph{embedding} comparison of edges vs.\ random pairs (not from an LLM stub). Loopy BP uses damped messages in log-space with a reverse-edge map (same robust implementation as the original code).
+
+\subsection{Diagnostics}
+
+Normalized mean entropy $H_{\mathrm{norm}}$ and the collapse ratio $\max_c n_c/|V|$ decide whether Stage~2 is \emph{warranted}. We still \emph{force} Stage~2 in ablations so the budgeted mechanism can be measured even when $H_{\mathrm{norm}}$ is already moderate.
+
+\subsection{Stage 2: budgeted bundle refinement}
+
+\paragraph{Seeds.} Score node $i$ by $s_i=H(b_i)\,(1-\max_c b_i(c))$. Greedy selection adds $k$-means cluster coverage (on embeddings) and a minimum hop distance between seeds so bundles are not all in one region. If Stage~1 starves a class (predicted mass $<\tfrac12$ of uniform), we also seed nodes whose \emph{unary} still prefers that class: entropy targeting alone misses \emph{confidently wrong} regions.
+
+\paragraph{LLM.} Each bundle is prompted for a length-$C$ probability vector. OpenRouter is used only if \texttt{OPENROUTER\_API\_KEY} is set (optional self-consistency of 2--3 samples, with bundles reduced so that $\#\text{bundles}\times\#\text{samples}\le 10$). Otherwise a \textbf{deterministic mock} is used: \texttt{mock/noisy} (hash-seeded, poorly calibrated) or \texttt{mock/semantic} (bundle-mean embedding vs.\ class prompts; still label-free).
+
+\paragraph{Rejection and gated injection.} Outputs with the wrong length, NaNs, negatives, or missing \texttt{probs} are discarded (no silent uniform fill). Confidence is $(1-H_{\mathrm{norm}}(\hat\phi))\cdot\max\hat\phi$. We mix
+\begin{equation}
+\phi'_i=(1-\lambda_{\mathrm{eff}})\tilde\phi_i+\lambda_{\mathrm{eff}}\hat\phi_B,\qquad
+\lambda_{\mathrm{eff}}=\lambda\cdot\mathrm{confidence}.
+\end{equation}
+Updates apply only to high-entropy nodes, or to unary/BP-argmax conflicts (collapse-recovery). Then BP is rerun.
+
+\section{Experimental setup}
+
+Cora TAG: $|V|=2708$, undirected edges from the standard cites file, $C=7$ classes. Encoder: \texttt{all-MiniLM-L6-v2}. BP: 20 iterations, damping $0.70$, $\tau=0.07$, $\alpha=0.25$. Default $\lambda=0.12$, 10 bundles of size 8. Metrics: accuracy and macro-F1 on \emph{all} nodes (transductive zero-shot; no training split is used). Seed 42. No paid API key: mock LLM unless noted. Oracle rows \textbf{use labels} and are not method results.
+
+\section{Results}
+
+\subsection{Main table}
+
+Table~\ref{tab:main} is produced by \texttt{python main.py --ablations} (offline). Stage~1 is the valid zero-shot backbone. Mock Stage~2 is a no-op on this split. The oracle shows the ceiling of the same 10-call injector.
+
+\begin{table}[h]
+\centering
+\caption{Offline Cora TAG results (seed 42). Oracle rows use gold bundle majorities and are \emph{not} a proposed method.}
+\label{tab:main}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Method & $\lambda$ & Acc. & Macro-F1 & LLM calls \\
+\midrule
+Zero-shot BP (Stage 1) & -- & \textbf{0.6573} & \textbf{0.5989} & 0 \\
+BP + random bundles (mock/noisy) & 0.12 & 0.6573 & 0.5989 & 10 \\
+BP + entropy-targeted (mock/noisy) & 0.12 & 0.6573 & 0.5989 & 10 \\
+BP + entropy-targeted (mock/semantic) & 0.12 & 0.6573 & 0.5989 & 10 \\
+BP + entropy-targeted (oracle, diagnostic) & 0.40 & 0.6606 & 0.6028 & 10 \\
+BP + random bundles (oracle, diagnostic) & 0.40 & 0.6629 & 0.6036 & 10 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The January table (Acc.\ $0.5587\to 0.5580$) is withdrawn: it was measured with leaked class names in $X$. We do not invent SOTA numbers. Under the mock (and under a stronger embedding-based mock), Stage~2 does not beat BP. With a perfect bundle oracle and $\lambda=0.40$, accuracy rises by at most $0.0056$---within a 10-call budget that injects on the order of $16$--$25$ nodes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.78\textwidth]{../results/fig_stage_comparison.png}
+\caption{Stage~1 vs.\ budgeted Stage~2 under the mock LLM. Bars coincide: the mock does not move the metrics.}
+\label{fig:cmp}
+\end{figure}
+
+\subsection{Per-class Stage~1 behaviour}
+
+Stage~1 $H_{\mathrm{norm}}=0.385$ and collapse ratio $0.276$ are \emph{below} the default trigger $\tau_1=0.55$, so an adaptive run would skip Stage~2. Per-class F1 (Case Based, Genetic Algorithms, Neural Networks, Probabilistic Methods, Reinforcement Learning, Rule Learning, Theory) is
+\[
+(0.627,\;0.829,\;0.797,\;0.822,\;0.808,\;0.304,\;0.006).
+\]
+Theory is effectively missing (1 predicted node vs.\ 351 gold); Rule Learning is over-predicted (747 vs.\ 180). Several classes are already strong. The residual error is \emph{structured collapse}, not uniform entropy---exactly the regime entropy-only targeting is weak at.
+
+\subsection{$\lambda$ sweep}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\textwidth]{../results/fig_lambda_sweep.png}
+\caption{$\lambda$ sweep on entropy-targeted bundles with the noisy mock. Accuracy stays at the BP baseline for $\lambda\in\{0.05,0.12,0.25,0.40\}$ because most mock distributions are rejected or down-weighted by confidence gating.}
+\label{fig:lam}
+\end{figure}
+
+With \texttt{mock/noisy}, mean accepted confidence was $\approx 0.13$, so $\lambda_{\mathrm{eff}}\approx 0.016$ at $\lambda=0.12$. About half of the ten bundles were rejected. \texttt{mock/semantic} rejected all ten on high-entropy seeds: the same embeddings that make a node uncertain for BP also make a semantic mock unconfident---gating then correctly refuses to inject.
+
+\section{Failure analysis}
+
+The working hypothesis was: Stage~2 failed because of a noisy free LLM, non-targeted bundles, and overly large $\lambda$. After the leakage fix, we can separate those causes.
+
+\paragraph{1. The old score was invalid.} Putting $y$ in the text can manufacture a mid-50s accuracy that has nothing to do with graph inference. Stage~1 on real abstracts is \emph{stronger} ($\approx 0.66$), which also leaves less headroom.
+
+\paragraph{2. Ten bundles barely cover the graph.} Even an oracle that knows gold majority labels, with $\lambda=0.40$ and all ten bundles accepted, changes only a few dozen unaries. BP then smooths locally. The measured ceiling is $<0.6$ accuracy points. Targeting vs.\ random differs by $0.002$ Acc.\ in opposite of the hoped direction (random oracle $0.6629$ vs.\ entropy oracle $0.6606$): entropy seeds sit in already-uncertain regions, while many Theory errors are \emph{low}-entropy (confidently assigned to Rule Learning) and are skipped by the inject gate.
+
+\paragraph{3. Confidence gating is doing its job.} A noisy mock should not overwrite a good BP prior. After gating, Stage~2 is a no-op. That is preferable to the original silent uniform fallback, which could inject class~0 noise.
+
+\paragraph{4. Adaptive diagnostics would not spend the budget.} $H_{\mathrm{norm}}<\tau_1$. Forcing Stage~2 is useful for science; it is not justified as a default accuracy trick on this split.
+
+\paragraph{What would need to change for Stage~2 to matter.} A larger call budget; a calibrated LLM that is \emph{not} a rehash of the same MiniLM unaries; and/or a targeting rule aimed at \emph{confident disagreement} (unary vs.\ BP, or neighborhood vote vs.\ node) rather than entropy alone. Collapse-recovery seeds are a first step but cannot compensate for a 10-call cap on 2{,}708 nodes.
+
+\section{Limitations}
+
+\begin{itemize}
+\item Cora-only in this revision; TAGLAS full-suite loading is not claimed.
+\item Homophily $h$ estimated from embeddings may not match true label homophily.
+\item Mock LLMs are not OpenRouter; live free-tier models remain noisy and unstable.
+\item Oracle diagnostics peek at $y$ and must never be quoted as a system result.
+\item Stage~3 few-shot clamping is code-optional and unused in the table.
+\end{itemize}
+
+\section{Reproducibility}
+
+\begin{verbatim}
+pip install -r requirements.txt
+pytest tests -q
+python main.py --ablations    # no API key required
+\end{verbatim}
+Tables and figures are written to \texttt{results/}. Keys, if used, come from the environment only. The compact text cache is \texttt{data/cora\_tag\_compact.npz}.
+
+\section{Conclusion}
+
+ZerFew-GraphTransfer is a practical, training-free TAG pipeline whose Stage~1---sentence embeddings plus robust loopy BP---is a legitimate zero-shot backbone once label leakage is removed. Stage~2, under a ten-call free-tier budget, is best described as \textbf{budgeted refinement that did not pay off on this demo}: mocks do not move Acc./F1, and even a gold bundle oracle barely does. We keep the mechanism (entropy targeting, diversity, gated $\lambda$, rejection of malformed outputs) because it is the right engineering under API constraints; we do not claim it currently beats BP.
+
+\section*{Acknowledgements}
+
+We thank the TAGLAS authors for the TAG benchmark framing, TAPE/McCallum for Cora titles and abstracts, and OpenRouter for free-tier endpoints used in earlier exploratory runs. This September~2026 revision does not change authorship.
+
+\begin{thebibliography}{9}
+\bibitem{wang2024llmbp}
+H.~Wang et al.\ \emph{Generalization Principles for Inference over Text-Attributed Graphs with Large Language Models}. 2024.
+
+\bibitem{zhang2024dense}
+Y.~Zhang et al.\ \emph{Dynamic Bundling with LLMs for Zero-Shot Inference on Text-Attributed Graphs (DENSE)}. 2024.
+
+\bibitem{yu2024llm4ng}
+J.~Yu et al.\ \emph{LLM4NG: Leveraging Large Language Models for Node Generation in Few-Shot Learning on TAGs}. 2024.
+
+\bibitem{li2024pkd}
+Z.~Li et al.\ \emph{Policy-based Knowledge Distillation for Few-shot Node Classification}. 2024.
+
+\bibitem{he2024tape}
+X.~He et al.\ \emph{Harnessing Explanations: LLM-to-LM Interpreter for Enhanced Text-Attributed Graph Representation Learning}. ICLR 2024.
+
+\bibitem{mccallum2000cora}
+A.~McCallum, K.~Nigam, J.~Rennie, K.~Seymore.\ Automating the construction of internet portals with machine learning. \emph{Information Retrieval}, 2000.
+\end{thebibliography}
+
+\end{document}
