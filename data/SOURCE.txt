@@ -1,0 +1,18 @@
+Cora TAG compact cache
+======================
+
+File: cora_tag_compact.npz
+
+Contents: undirected citation graph (2708 nodes), class labels for
+evaluation only, and node texts built from McCallum Cora Title/Abstract
+extractions (TAPE cora_orig package). Labels are not concatenated into
+the text.
+
+Sources:
+- Graph + ids: standard Cora content/cites (pygcn / TAPE parse_cora)
+- Texts: TAPE dataset/cora_orig/mccallum/cora/extractions
+  https://github.com/XiaoxinHe/TAPE
+- Original Cora: McCallum et al., Information Retrieval Journal, 2000
+
+This file is tracked so `python main.py --ablations` runs fully offline
+(no Google Drive, no OpenRouter).
