@@ -1,0 +1,140 @@
+{
+  "text_source": "McCallum Cora title+abstract (TAPE cora_orig extractions); labels held out of text features",
+  "n_nodes": 2708,
+  "n_classes": 7,
+  "stage1_h_norm": 0.38501728701479426,
+  "stage1_collapse": 0.2758493353028065,
+  "stage1_pred_counts": [
+    152,
+    472,
+    637,
+    438,
+    261,
+    747,
+    1
+  ],
+  "stage1_per_class_f1": [
+    0.6266666666666667,
+    0.8292134831460675,
+    0.7972508591065293,
+    0.8217592592592593,
+    0.8075313807531381,
+    0.3042071197411003,
+    0.005681818181818182
+  ],
+  "class_names": [
+    "Case Based",
+    "Genetic Algorithms",
+    "Neural Networks",
+    "Probabilistic Methods",
+    "Reinforcement Learning",
+    "Rule Learning",
+    "Theory"
+  ],
+  "rows": [
+    {
+      "method": "BP-only (Stage 1)",
+      "lambda": "",
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 0,
+      "notes": "h=0.823; training-free; per-class F1=[0.6266666666666667, 0.8292134831460675, 0.7972508591065293, 0.8217592592592593, 0.8075313807531381, 0.3042071197411003, 0.005681818181818182]"
+    },
+    {
+      "method": "BP + random bundles",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "mock/noisy (free-tier analogue)"
+    },
+    {
+      "method": "BP + entropy-targeted bundles",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "mock/noisy; confidence-gated \u03bb; high-entropy inject"
+    },
+    {
+      "method": "BP + entropy-targeted (\u03bb sweep, mock/noisy)",
+      "lambda": 0.05,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "same seeds/budget; vary \u03bb"
+    },
+    {
+      "method": "BP + entropy-targeted (\u03bb sweep, mock/noisy)",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "same seeds/budget; vary \u03bb"
+    },
+    {
+      "method": "BP + entropy-targeted (\u03bb sweep, mock/noisy)",
+      "lambda": 0.25,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "same seeds/budget; vary \u03bb"
+    },
+    {
+      "method": "BP + entropy-targeted (\u03bb sweep, mock/noisy)",
+      "lambda": 0.4,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "same seeds/budget; vary \u03bb"
+    },
+    {
+      "method": "BP + entropy-targeted (mock/semantic)",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "stronger label-free mock; bundle-mean embedding vs class prompts"
+    },
+    {
+      "method": "BP + random bundles (mock/semantic)",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "stronger mock, non-targeted seeds"
+    },
+    {
+      "method": "BP + entropy-targeted (no entropy inject gate)",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "updates all bundle nodes; mock/noisy"
+    },
+    {
+      "method": "BP + entropy-targeted (no collapse recovery)",
+      "lambda": 0.12,
+      "acc": 0.6573,
+      "macro_f1": 0.5989,
+      "llm_calls": 10,
+      "notes": "entropy\u00d7(1-max) + diversity only; mock/noisy"
+    },
+    {
+      "method": "BP + entropy-targeted (oracle diagnostic)",
+      "lambda": 0.4,
+      "acc": 0.6606,
+      "macro_f1": 0.6028,
+      "llm_calls": 10,
+      "notes": "USES LABELS; ceiling only; not a method result"
+    },
+    {
+      "method": "BP + random bundles (oracle diagnostic)",
+      "lambda": 0.4,
+      "acc": 0.6629,
+      "macro_f1": 0.6036,
+      "llm_calls": 10,
+      "notes": "USES LABELS; ceiling only; not a method result"
+    }
+  ]
+}

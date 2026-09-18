@@ -1,17 +1,45 @@
-# Data & cache
-cache/
-data/
-dataset/
-TAGDataset/
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# IDE / editor / cloud agent junk
+.idea/
+.vscode/
+.cursor-server
+.vscode-server
+.windsurf-server
 .lightning_studio/
+.ipynb_checkpoints/
 
 # Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-.env
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.mypy_cache/
 
-# OS / editor
+# Data downloads & caches (compact Cora TAG is tracked)
+cache/
+TAGDataset/
+TAGLAS/
+data/Planetoid/
+data/raw/
+data/cora_orig/
+*.tgz
+cora_orig.zip
+
+# Hugging Face / torch caches if created in-repo
+hf_cache/
+.cache/
+
+# LaTeX build junk
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+
+# OS
 .DS_Store
-.vscode/
